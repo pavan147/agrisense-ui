@@ -26,7 +26,8 @@ import Person from "@mui/icons-material/PersonOutlined";
 import Brand from "./Brand";
 import { useAuth } from "../features/auth/useAuth";
 
-const items = [
+import People from "@mui/icons-material/PeopleOutlined";
+const farmerItems = [
   ["Dashboard", Dashboard, "/dashboard"],
   ["My Farms", Farm],
   ["Crops", Crop],
@@ -37,9 +38,21 @@ const items = [
   ["Expenses", Expenses],
   ["Reports", Reports],
   ["Notifications", Bell],
-  ["Profile", Person, "/profile"],
 ];
 function Sidebar({ compact, close, logout }) {
+  const { isAdmin, hasRole } = useAuth();
+  const items = [];
+  if (isAdmin)
+    items.push(
+      [
+        hasRole("FARMER") ? "Admin Dashboard" : "Dashboard",
+        Dashboard,
+        "/admin/dashboard",
+      ],
+      ["User Management", People, "/admin/users"],
+    );
+  if (hasRole("FARMER")) items.push(...farmerItems);
+  items.push(["Profile", Person, "/profile"]);
   const { pathname } = useLocation();
   return (
     <nav aria-label="Main" style={{ width: compact ? 80 : 242 }}>
@@ -53,7 +66,7 @@ function Sidebar({ compact, close, logout }) {
             <ListItemButton
               aria-label={label}
               disabled={!path}
-              selected={pathname === path}
+              selected={pathname === path || pathname.startsWith(path + "/")}
               {...(path ? { component: Link, to: path, onClick: close } : {})}
             >
               <Icon />

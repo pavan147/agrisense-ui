@@ -180,3 +180,212 @@ it.each([true, false])(
     expect(adapter).toHaveBeenCalledTimes(local ? 0 : 1);
   },
 );
+
+// FR-02. Mock the Axios adapter so the real interceptors and routes still run.
+const admin = { ...profile, userId: 1, roles: ["ADMIN"] };
+const target = {
+  ...profile,
+  userId: 2,
+  firstName: "Alex",
+  createdAt: "2026-01-01T00:00:00Z",
+};
+const page = { content: [target], totalElements: 42 };
+const roleOptions = [
+  { name: "ADMIN", description: "Administrator" },
+  { name: "FARMER", description: "Farmer" },
+];
+function asAdmin(path = "/admin/users", account = admin) {
+  saveSession(token);
+  adapter.mockResolvedValueOnce(success(account));
+  return start(path);
+}
+const click = async (text) => fireEvent.click(await screen.findByText(text));
+const button = (name) => screen.getByRole("button", { name });
+
+it("requires login for admin URLs", async () => {
+  await start("/admin/users");
+  expect(location.pathname).toBe("/login");
+});
+it("blocks farmer access before requesting admin data", async () => {
+  await asAdmin("/admin/users", profile);
+  await screen.findByText(/Access denied/);
+  expect(adapter).toHaveBeenCalledTimes(1);
+});
+it("uses global totals and shows both dashboards for dual roles", async () => {
+  adapter.mockResolvedValue(success(page));
+  await asAdmin("/", { ...admin, roles: ["FARMER", "ADMIN"] });
+  await waitFor(() => expect(screen.getAllByText("42")).toHaveLength(5));
+  expect(location.pathname).toBe("/admin/dashboard");
+  screen.getByText("Admin Dashboard");
+  screen.getByText("Dashboard");
+  expect(adapter.mock.calls.slice(1).map(([c]) => c.params.role)).toContain(
+    "ADMIN",
+  );
+});
+it("pages, filters, sorts and searches the server list", async () => {
+  adapter.mockResolvedValue(success(page));
+  await asAdmin();
+  await screen.findByText("Alex Farmer");
+  const last = () => adapter.mock.calls.at(-1)[0].params;
+  fireEvent.click(button(/next page/i));
+  await waitFor(() => expect(last().page).toBe(1));
+  fireEvent.change(screen.getByLabelText("Status"), {
+    target: { value: "ACTIVE" },
+  });
+  fireEvent.change(screen.getByLabelText("Role"), {
+    target: { value: "FARMER" },
+  });
+  await click("Email Address");
+  fireEvent.change(screen.getByPlaceholderText(/Search by name/), {
+    target: { value: "Alex" },
+  });
+  await waitFor(() =>
+    expect(last()).toMatchObject({
+      page: 0,
+      size: 20,
+      status: "ACTIVE",
+      role: "FARMER",
+      sortBy: "email",
+      search: "Alex",
+    }),
+  );
+  await click("Clear Filters");
+  await waitFor(() => expect(last().search).toBeUndefined());
+});
+it("opens details from the actions menu", async () => {
+  const ready = asAdmin();
+  adapter
+    .mockResolvedValueOnce(success(page))
+    .mockResolvedValueOnce(success(target));
+  await ready;
+  fireEvent.click(await screen.findByLabelText("Actions for Alex Farmer"));
+  await click("View Details");
+  await screen.findByText("Last updated");
+  expect(location.pathname).toBe("/admin/users/2");
+});
+async function details(user = target) {
+  const ready = asAdmin("/admin/users/" + user.userId);
+  adapter.mockResolvedValueOnce(success(user));
+  await ready;
+  await screen.findByText("Last updated");
+}
+it.each(["ACTIVE", "INACTIVE"])(
+  "changes %s status only after confirmation",
+  async (status) => {
+    await details({ ...target, status });
+    const next = status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+    const action = status === "ACTIVE" ? "Deactivate User" : "Activate User";
+    await click(action);
+    expect(adapter).toHaveBeenCalledTimes(2);
+    adapter
+      .mockResolvedValueOnce(success({ status: next }))
+      .mockResolvedValueOnce(success({ ...target, status: next }));
+    fireEvent.click(button(action));
+    await screen.findByText(next);
+    const request = adapter.mock.calls[2][0];
+    expect(request.method).toBe("patch");
+    expect(JSON.parse(request.data)).toEqual({ status: next });
+  },
+);
+it("cancels a deactivation", async () => {
+  await details();
+  await click("Deactivate User");
+  await click("Cancel");
+  expect(adapter).toHaveBeenCalledTimes(2);
+});
+it("validates roles and confirms granting administrator access", async () => {
+  await details();
+  adapter.mockResolvedValueOnce(success(roleOptions));
+  await click("Manage Roles");
+  const farmer = await screen.findByLabelText("FARMER");
+  expect(button("Save Changes").disabled).toBe(true);
+  fireEvent.click(farmer);
+  screen.getByText("Select at least one role.");
+  expect(button("Save Changes").disabled).toBe(true);
+  fireEvent.click(farmer);
+  fireEvent.click(screen.getByLabelText("ADMIN"));
+  await click("Save Changes");
+  expect(adapter).toHaveBeenCalledTimes(3);
+  const roles = ["FARMER", "ADMIN"];
+  adapter
+    .mockResolvedValueOnce(success({ roles }))
+    .mockResolvedValueOnce(success({ ...target, roles }));
+  await click("Confirm");
+  await screen.findByText("Roles updated.");
+  const request = adapter.mock.calls[3][0];
+  expect(request.method).toBe("put");
+  expect(JSON.parse(request.data)).toEqual({ roles });
+});
+it("disables self-deactivation and removal of own ADMIN role", async () => {
+  await details(admin);
+  expect(button("Deactivate User").disabled).toBe(true);
+  adapter.mockResolvedValueOnce(success(roleOptions));
+  await click("Manage Roles");
+  expect((await screen.findByLabelText("ADMIN")).disabled).toBe(true);
+});
+it("keeps account data after a last-admin conflict", async () => {
+  await details({ ...target, roles: ["ADMIN"] });
+  await click("Deactivate User");
+  adapter.mockImplementationOnce(
+    failure(409, { errorCode: "LAST_ACTIVE_ADMIN_REQUIRED" }),
+  );
+  fireEvent.click(button("Deactivate User"));
+  await screen.findByText(/one active administrator/);
+  screen.getByText("ACTIVE");
+});
+it("allows retry on access denied without logging out", async () => {
+  const ready = asAdmin();
+  adapter
+    .mockImplementationOnce(failure(403))
+    .mockResolvedValueOnce(success({ ...page, content: [], totalElements: 0 }));
+  await ready;
+  await screen.findByText("Access denied.");
+  await click("Retry");
+  await screen.findByText(/No matching users/);
+});
+it("handles a rejected admin session", async () => {
+  const ready = asAdmin();
+  adapter.mockImplementationOnce(failure(401));
+  await ready;
+  await screen.findByText("Welcome back");
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("shows a missing account with a link back", async () => {
+  const ready = asAdmin("/admin/users/99");
+  adapter.mockImplementationOnce(failure(404, { errorCode: "USER_NOT_FOUND" }));
+  await ready;
+  await screen.findByText("User not found.");
+  expect(screen.getByText(/Back to Users/).getAttribute("href")).toBe(
+    "/admin/users",
+  );
+});
+
+it("ignores an older response after the filter changes", async () => {
+  const pending = Promise.withResolvers();
+  const ready = asAdmin();
+  adapter
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(success(page));
+  await ready;
+  await waitFor(() => expect(adapter).toHaveBeenCalledTimes(2));
+  fireEvent.change(screen.getByLabelText("Role"), {
+    target: { value: "FARMER" },
+  });
+  await screen.findByText("Alex Farmer");
+  pending.resolve(success({ content: [], totalElements: 0 }));
+  await pending.promise;
+  await waitFor(() => expect(screen.getByText("Alex Farmer")).toBeTruthy());
+});
+
+it("returns an administrator to a requested user after login", async () => {
+  await start("/admin/users/2");
+  adapter
+    .mockResolvedValueOnce(success(token))
+    .mockResolvedValueOnce(success(admin))
+    .mockResolvedValueOnce(success(target));
+  fill(credentials);
+  submit();
+  await screen.findByText("Last updated");
+  expect(location.pathname).toBe("/admin/users/2");
+});

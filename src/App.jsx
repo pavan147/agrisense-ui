@@ -15,6 +15,10 @@ import { useAuth } from "./features/auth/useAuth";
 import AuthPage from "./features/auth/AuthPage";
 import MainLayout from "./components/MainLayout";
 import { Dashboard, Profile } from "./features/Overview";
+import RoleProtectedRoute from "./routes/RoleProtectedRoute";
+import AdminDashboard from "./features/admin/AdminDashboard";
+import Users from "./features/admin/Users";
+import UserDetails from "./features/admin/UserDetails";
 
 function ProtectedRoute() {
   const { pathname } = useLocation();
@@ -26,11 +30,12 @@ function ProtectedRoute() {
 }
 function PublicRoute() {
   const { state } = useLocation();
-  return useAuth().isAuthenticated ? (
-    <Navigate
-      replace
-      to={state?.from === "/profile" ? "/profile" : "/dashboard"}
-    />
+  const { isAuthenticated, home } = useAuth();
+  const from = state?.from;
+  const knownPath =
+    /^\/(profile|dashboard|admin\/(dashboard|users(\/\d+)?))$/.test(from);
+  return isAuthenticated ? (
+    <Navigate replace to={knownPath ? from : home} />
   ) : (
     <Outlet />
   );
@@ -44,7 +49,7 @@ function Message({ title }) {
   );
 }
 function AppRoutes() {
-  const { isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated, home } = useAuth();
   if (isLoading)
     return (
       <div className="center">
@@ -55,15 +60,19 @@ function AppRoutes() {
     <Routes>
       <Route
         path="/"
-        element={
-          <Navigate replace to={isAuthenticated ? "/dashboard" : "/login"} />
-        }
+        element={<Navigate replace to={isAuthenticated ? home : "/login"} />}
       />
       <Route element={<PublicRoute />}>
         <Route path="/login" element={<AuthPage key="login" />} />
         <Route path="/register" element={<AuthPage key="register" signup />} />
       </Route>
       <Route element={<ProtectedRoute />}>
+        <Route path="/admin" element={<RoleProtectedRoute roles={["ADMIN"]} />}>
+          <Route path="dashboard" element={<AdminDashboard />} />
+          <Route path="users" element={<Users />} />
+          <Route path="users/:userId" element={<UserDetails />} />
+          <Route path="*" element={<Message title="404 · Page not found" />} />
+        </Route>
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/profile" element={<Profile />} />
       </Route>

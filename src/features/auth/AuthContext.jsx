@@ -72,10 +72,21 @@ export function AuthProvider({ children }) {
       throw error;
     }
   }
+  // Use the profile returned by /users/me for navigation, even after a refresh.
+  const hasRole = (role) => user?.roles.includes(role) ?? false;
+  const isAdmin = hasRole("ADMIN");
   return (
     <Auth.Provider
       value={{
         user,
+        hasRole,
+        hasAnyRole: (roles) => roles.some(hasRole),
+        isAdmin,
+        home: isAdmin ? "/admin/dashboard" : "/dashboard",
+        refreshProfile: async () => {
+          const profile = await fetchCurrentUser();
+          if (readSession()) setUser(profile);
+        },
         isLoading,
         isAuthenticated: !!user,
         accessToken: readSession()?.accessToken,

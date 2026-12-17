@@ -191,3 +191,42 @@ dd {
     padding: 20px;
   }
 }
+.filters {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) auto auto auto;
+  gap: 12px;
+  padding: 18px;
+  align-items: center;
+}
+.filters select {
+  font: inherit;
+  background: white;
+  border: 1px solid #b9c6be;
+  padding: 12px;
+  border-radius: 10px;
+  color: inherit;
+}
+.shell .MuiTablePagination-root p {
+  margin: 0;
+}
+.shell .MuiTablePagination-toolbar {
+  flex-wrap: wrap;
+}
+@media (max-width: 1050px) {
+  .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .filters > div {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 600px) {
+  .filters {
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+  .MuiDialog-container .MuiDialog-paper {
+    margin: 12px;
+    width: calc(100% - 24px);
+  }
+}
